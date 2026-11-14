@@ -1,8 +1,19 @@
 /* eslint-env mocha */
 const expect = require('must')
+const axios = require('axios')
 const anilist = require('../lib/anime/anilist')
+const jikan = require('../lib/anime/jikan')
 
 describe('anime - null safety and defensive parsing', function () {
+  let originalGet
+
+  beforeEach(function () {
+    originalGet = axios.get
+  })
+
+  afterEach(function () {
+    axios.get = originalGet
+  })
 
   it('should correctly calculate current season and adjacent seasons', function () {
     const season = anilist.getCurrentSeason()
@@ -92,5 +103,48 @@ describe('anime - null safety and defensive parsing', function () {
     const filtered = rawMedia.filter(m => !m.isAdult && m.format !== 'MOVIE')
     expect(filtered.length).to.equal(2)
     expect(filtered.map(m => m.id)).to.eql([101, 103])
+  })
+
+  it('should configure timeout on Jikan requests and degrade gracefully to empty array on ETIMEDOUT', async function () {
+    let capturedConfig = null
+    axios.get = async (url, config) => {
+      capturedConfig = config
+      const err = new Error('connect ETIMEDOUT 135.181.39.91:443')
+      err.code = 'ETIMEDOUT'
+      throw err
+    }
+
+    const airing = await jikan.getAiring(1, 20)
+    expect(airing).to.eql([])
+    expect(capturedConfig).to.not.be.null()
+    expect(capturedConfig.timeout).to.equal(jikan.JIKAN_TIMEOUT_MS)
+
+    const upcoming = await jikan.getUpcoming(1, 20)
+    expect(upcoming).to.eql([])
+  })
+
+  it('should retry Jikan requests on transient HTTP 429 or 503 responses and succeed', async function () {
+    let calls = 0
+    axios.get = async () => {
+      calls++
+      if (calls === 1) {
+        const err = new Error('Request failed with status code 429')
+        err.response = { status: 429, headers: {} }
+        throw err
+      }
+      return {
+        data: {
+          data: [
+            { mal_id: 52991, score: 9.3, popularity: 1 }
+          ]
+        }
+      }
+    }
+
+    const airing = await jikan.getAiring(1, 20)
+    expect(calls).to.equal(2)
+    expect(airing).to.eql([
+      { mal_id: 52991, score: 9.3, popularity: 1, source: 'MAL_AIRING' }
+    ])
   })
 })
