@@ -210,6 +210,76 @@ describe('books - hardcover client', function () {
     expect(callCount).to.equal(3)
     expect(res.status).to.equal('recovered_from_consecutive_rate_limits')
   })
+
+  it('should retry and succeed on transient Hasura webhook GraphQL errors', async function () {
+    let callCount = 0
+    axios.post = async () => {
+      callCount++
+      if (callCount === 1) {
+        return {
+          data: {
+            errors: [{
+              message: 'not a valid json response from webhook',
+              extensions: { path: '$', code: 'unexpected' }
+            }]
+          }
+        }
+      }
+      return {
+        data: {
+          data: { delete_list_book: { id: 10419177 } }
+        }
+      }
+    }
+
+    const res = await hardcover.graphqlRequest('mutation { delete_list_book(id: 10419177) { id } }', {}, 3, 25)
+    expect(callCount).to.equal(2)
+    expect(res.delete_list_book.id).to.equal(10419177)
+  })
+
+  it('should retry and succeed on non-JSON HTTP 200 responses', async function () {
+    let callCount = 0
+    axios.post = async () => {
+      callCount++
+      if (callCount === 1) {
+        return { data: '<html>502 Bad Gateway</html>' }
+      }
+      return {
+        data: {
+          data: { ok: true }
+        }
+      }
+    }
+
+    const res = await hardcover.graphqlRequest('query { test }', {}, 2, 25)
+    expect(callCount).to.equal(2)
+    expect(res.ok).to.be.true()
+  })
+
+  it('should throw immediately without retrying on non-transient GraphQL error codes', async function () {
+    let callCount = 0
+    axios.post = async () => {
+      callCount++
+      return {
+        data: {
+          errors: [{
+            message: 'webhook access denied timeout',
+            extensions: { path: '$', code: 'access-denied' }
+          }]
+        }
+      }
+    }
+
+    let caught = null
+    try {
+      await hardcover.graphqlRequest('query { test }', {}, 3, 25)
+    } catch (err) {
+      caught = err
+    }
+
+    expect(caught).to.not.be.null()
+    expect(callCount).to.equal(1)
+  })
 })
 
 describe('books - chaptarr client', function () {
