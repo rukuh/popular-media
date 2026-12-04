@@ -36,34 +36,66 @@ const getTmdbDetails = function (movies) {
     })
 }
 
-const getOmdbRatings = function (movies) {
-  return Promise
-    .resolve(movies)
-    .mapSeries(function (movie) {
-      return omdb(movie.imdb_id)
-        .then(function (ratings) {
-          return _.defaults(movie, ratings)
-        })
-    })
+const OMDB_CONSECUTIVE_FAILURE_LIMIT = 5
+
+const isAuthError = function (error) {
+  const status = error?.status || error?.response?.status
+  return status === 401 || status === 403
+}
+
+const getOmdbRatings = async function (movies, omdbClient = omdb) {
+  let consecutiveFailures = 0
+  let circuitOpen = false
+
+  for (const movie of movies) {
+    if (circuitOpen || !movie.imdb_id) {
+      continue
+    }
+
+    try {
+      const ratings = await omdbClient(movie.imdb_id)
+      _.defaults(movie, ratings)
+      consecutiveFailures = 0
+    } catch (error) {
+      if (isAuthError(error)) {
+        throw error
+      }
+      consecutiveFailures++
+      const reason = error?.code || (error?.status ? `HTTP ${error.status}` : error?.message || 'unknown error')
+      console.warn(`OMDB lookup failed for ${movie.imdb_id} (${movie.title}): ${reason}`)
+      if (consecutiveFailures >= OMDB_CONSECUTIVE_FAILURE_LIMIT) {
+        circuitOpen = true
+        console.warn(`OMDB unavailable after ${OMDB_CONSECUTIVE_FAILURE_LIMIT} consecutive failures; continuing with TMDB/Metacritic metadata.`)
+      }
+    }
+  }
+
+  return movies
 }
 
 const normalizeTitle = function (title) {
   return title.replace(/[^\w]/gi, '').toLowerCase()
 }
 
-const getMetacriticRatings = async function (movies) {
-  const metacriticMovies = await metacritic()
+const getMetacriticRatings = async function (movies, metacriticClient = metacritic) {
+  try {
+    const metacriticMovies = await metacriticClient()
 
-  const mappedMovies = _.chain(metacriticMovies)
-    .keyBy(m => normalizeTitle(m.title))
-    .mapValues('score')
-    .value()
+    const mappedMovies = _.chain(metacriticMovies)
+      .keyBy(m => normalizeTitle(m.title))
+      .mapValues('score')
+      .value()
 
-  return movies.map(function (movie) {
-    return _.assign(movie, {
-      metacritic_score: mappedMovies[normalizeTitle(movie.title)]
+    return movies.map(function (movie) {
+      return _.assign(movie, {
+        metacritic_score: mappedMovies[normalizeTitle(movie.title)]
+      })
     })
-  })
+  } catch (error) {
+    const reason = error?.code || (error?.status ? `HTTP ${error.status}` : error?.message || 'unknown error')
+    console.warn(`Metacritic lookup unavailable (${reason}); continuing with TMDB/OMDB metadata.`)
+    return movies
+  }
 }
 
 const evaluateMovies = async function (movies, disliked_genres = []) {
@@ -305,6 +337,9 @@ module.exports = (function () {
   ListBuilder.prototype.dump = function () {
     return allMovies
   }
+
+  ListBuilder._getOmdbRatings = getOmdbRatings
+  ListBuilder._getMetacriticRatings = getMetacriticRatings
 
   return ListBuilder
 })()
