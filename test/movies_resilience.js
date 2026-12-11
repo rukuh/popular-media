@@ -139,6 +139,29 @@ describe('movies - upstream timeout, retry, and graceful degradation', function 
     expect(movie.imdb_id).to.equal('tt11564570')
   })
 
+  it('should constrain TMDB discover by primary_release_date.gte to exclude old re-releases', async function () {
+    let capturedParams = null
+
+    axios.get = async (url, config) => {
+      capturedParams = config.params
+      return {
+        status: 200,
+        data: {
+          page: 1,
+          total_pages: 1,
+          results: []
+        }
+      }
+    }
+
+    await tmdb.getMovies()
+    expect(capturedParams.region).to.equal('US')
+    expect(capturedParams['release_date.gte']).to.match(/^\d{4}-\d{2}-\d{2}$/)
+    expect(capturedParams['release_date.lte']).to.match(/^\d{4}-\d{2}-\d{2}$/)
+    expect(capturedParams['primary_release_date.gte']).to.match(/^\d{4}-\d{2}-\d{2}$/)
+    expect(capturedParams['primary_release_date.gte'] < capturedParams['release_date.gte']).to.be.true()
+  })
+
   it('should continue enriching remaining movies when a single OMDB lookup times out', async function () {
     const movies = [
       { title: 'Movie A', imdb_id: 'tt0000001' },
