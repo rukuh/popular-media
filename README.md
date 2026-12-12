@@ -116,8 +116,8 @@ During seasonal transition windows, the `/anime` endpoint automatically pairs an
 ## LLM Evaluation
 
 The evaluation logic is unified across both Movies and Anime services. It supports multiple providers via `lib/ai.js`:
-- **Google GenAI (Gemini)**: Primary provider if `GEMINI_API_KEY` is present.
-- **Anthropic (Claude 3.5 Sonnet)**: Secondary provider if `ANTHROPIC_API_KEY` is present.
+- **Anthropic (Claude Sonnet 5.5)**: Primary provider (`claude-sonnet-5-5`) if `ANTHROPIC_API_KEY` is present.
+- **Google GenAI (Gemini Flash)**: Secondary provider (`gemini-flash-latest`) if `GEMINI_API_KEY` is present.
 - **Fallback**: If no API keys are provided or evaluation fails, the service falls back to a weighted popularity/score ranking.
 
 ## Develop
