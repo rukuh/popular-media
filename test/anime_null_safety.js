@@ -2,17 +2,25 @@
 const expect = require('must')
 const axios = require('axios')
 const anilist = require('../lib/anime/anilist')
-const jikan = require('../lib/anime/jikan')
+const mal = require('../lib/anime/mal')
 
 describe('anime - null safety and defensive parsing', function () {
   let originalGet
+  let originalMalClientId
 
   beforeEach(function () {
     originalGet = axios.get
+    originalMalClientId = process.env.MAL_CLIENT_ID
+    process.env.MAL_CLIENT_ID = 'test-mal-client-id'
   })
 
   afterEach(function () {
     axios.get = originalGet
+    if (originalMalClientId === undefined) {
+      delete process.env.MAL_CLIENT_ID
+    } else {
+      process.env.MAL_CLIENT_ID = originalMalClientId
+    }
   })
 
   it('should correctly calculate current season and adjacent seasons', function () {
@@ -105,25 +113,26 @@ describe('anime - null safety and defensive parsing', function () {
     expect(filtered.map(m => m.id)).to.eql([101, 103])
   })
 
-  it('should configure timeout on Jikan requests and degrade gracefully to empty array on ETIMEDOUT', async function () {
+  it('should configure timeout and client header on MAL requests and degrade gracefully to empty array on ETIMEDOUT', async function () {
     let capturedConfig = null
     axios.get = async (url, config) => {
       capturedConfig = config
-      const err = new Error('connect ETIMEDOUT 135.181.39.91:443')
+      const err = new Error('connect ETIMEDOUT api.myanimelist.net:443')
       err.code = 'ETIMEDOUT'
       throw err
     }
 
-    const airing = await jikan.getAiring(1, 20)
+    const airing = await mal.getAiring(1, 20)
     expect(airing).to.eql([])
     expect(capturedConfig).to.not.be.null()
-    expect(capturedConfig.timeout).to.equal(jikan.JIKAN_TIMEOUT_MS)
+    expect(capturedConfig.timeout).to.equal(mal.MAL_TIMEOUT_MS)
+    expect(capturedConfig.headers['X-MAL-CLIENT-ID']).to.equal('test-mal-client-id')
 
-    const upcoming = await jikan.getUpcoming(1, 20)
+    const upcoming = await mal.getUpcoming(1, 20)
     expect(upcoming).to.eql([])
   })
 
-  it('should retry Jikan requests on transient HTTP 429 or 503 responses and succeed', async function () {
+  it('should retry MAL requests on transient HTTP 429 or 503 responses and succeed', async function () {
     let calls = 0
     axios.get = async () => {
       calls++
@@ -135,16 +144,29 @@ describe('anime - null safety and defensive parsing', function () {
       return {
         data: {
           data: [
-            { mal_id: 52991, score: 9.3, popularity: 1 }
+            { node: { id: 52991, mean: 9.3, popularity: 1 } }
           ]
         }
       }
     }
 
-    const airing = await jikan.getAiring(1, 20)
+    const airing = await mal.getAiring(1, 20)
     expect(calls).to.equal(2)
     expect(airing).to.eql([
       { mal_id: 52991, score: 9.3, popularity: 1, source: 'MAL_AIRING' }
     ])
+  })
+
+  it('should degrade gracefully when MAL_CLIENT_ID is not set', async function () {
+    delete process.env.MAL_CLIENT_ID
+    let called = false
+    axios.get = async () => {
+      called = true
+      return { data: { data: [] } }
+    }
+
+    const airing = await mal.getAiring(1, 20)
+    expect(airing).to.eql([])
+    expect(called).to.equal(false)
   })
 })
